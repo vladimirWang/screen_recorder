@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+
+# Local artifacts
+.tmp/
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.app.zip

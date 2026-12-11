@@ -1,0 +1,6 @@
+# The global USTC mirror returns 404; use TUNA's sparse mirror instead.
+[source.crates-io]
+replace-with = "tuna"
+
+[source.tuna]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"

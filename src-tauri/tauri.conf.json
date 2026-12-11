@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lumen Recorder",
+  "version": "0.1.0",
+  "identifier": "com.lumen.recorder",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lumen Recorder",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 1040,
+        "minHeight": 660,
+        "center": true,
+        "resizable": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "backgroundColor": "#070b14"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420 http://127.0.0.1:1420",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPCACHE/**",
+          "$APPDATA/**",
+          "$HOME/Movies/**",
+          "$HOME/Desktop/**",
+          "$HOME/Downloads/**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/sc_recorder"
+    ],
+    "category": "Video",
+    "shortDescription": "Lumen Recorder — 原生高清屏幕录制",
+    "longDescription": "Lumen Recorder 是一个基于 ScreenCaptureKit 与 Tauri 2 的原生屏幕录制工具，支持显示器/窗口录制、系统声音、暂停与即时预览。",
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}
