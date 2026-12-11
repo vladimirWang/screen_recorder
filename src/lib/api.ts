@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   MediaScanResult,
   PermissionState,
+  RecordingFile,
   RecordingResult,
   RecordingStatus,
   SourcesPayload,
@@ -22,6 +23,7 @@ export const api = {
   resumeRecording: () => invoke<void>("resume_recording"),
   getRecordingState: () => invoke<RecordingSnapshot>("get_recording_state"),
   defaultOutputDir: () => invoke<string>("get_default_output_dir"),
+  listRecordings: (dir: string) => invoke<RecordingFile[]>("list_recordings", { dir }),
   openScreenRecordingSettings: () => invoke<void>("open_screen_recording_settings"),
   revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openFile: (path: string) => invoke<void>("open_recording", { path }),

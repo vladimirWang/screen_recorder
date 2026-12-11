@@ -598,6 +598,68 @@ pub fn get_default_output_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// 已处理（已录制完成）的文件条目。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+/// 列出保存位置下已生成的录制文件，按修改时间倒序。
+#[tauri::command]
+pub fn list_recordings(app: AppHandle, dir: String) -> Result<Vec<RecordingFile>, String> {
+    let dir = PathBuf::from(dir.trim());
+    if dir.as_os_str().is_empty() {
+        return Ok(Vec::new());
+    }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        // 目录尚未创建时视为没有文件
+        Err(_) => return Ok(Vec::new()),
+    };
+    let _ = app.asset_protocol_scope().allow_directory(&dir, false);
+
+    let mut files: Vec<RecordingFile> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("Lumen Recorder ") {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !matches!(extension.as_str(), "mp4" | "mov" | "m4v") {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        files.push(RecordingFile {
+            path: path.to_string_lossy().into_owned(),
+            name,
+            size: meta.len(),
+            modified_ms,
+        });
+    }
+    files.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    Ok(files)
+}
+
 #[tauri::command]
 pub fn open_screen_recording_settings() -> Result<(), String> {
     std::process::Command::new("open")

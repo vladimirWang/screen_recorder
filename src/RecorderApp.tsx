@@ -28,6 +28,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { ResultView } from "./components/ResultView";
 import { PermissionGate } from "./components/PermissionGate";
 import { Countdown } from "./components/Countdown";
+import { RecordingList } from "./components/RecordingList";
 
 const STORAGE_KEY = "lumen.settings.v1";
 
@@ -60,6 +61,7 @@ function saveSettings(settings: Settings) {
 }
 
 type View = "setup" | "countdown" | "result";
+type Mode = "record" | "files";
 
 interface RecorderAppProps {
   onExit: () => void;
@@ -77,6 +79,7 @@ export function RecorderApp({ onExit }: RecorderAppProps) {
   const [status, setStatus] = useState<RecordingStatus | null>(null);
   const [result, setResult] = useState<RecordingResult | null>(null);
   const [view, setView] = useState<View>("setup");
+  const [mode, setMode] = useState<Mode>("record");
   const [countdown, setCountdown] = useState(0);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +172,7 @@ export function RecorderApp({ onExit }: RecorderAppProps) {
           createdAt: new Date().toISOString(),
         });
         setView("result");
+        setMode("record");
       }
       if (next.state === "error" && next.error) {
         showError(next.error);
@@ -351,6 +355,22 @@ export function RecorderApp({ onExit }: RecorderAppProps) {
         </div>
 
         <div className="titlebar-right">
+          <div className="segmented tiny mode-switch">
+            <button
+              type="button"
+              className={mode === "record" ? "is-active" : undefined}
+              onClick={() => setMode("record")}
+            >
+              录制
+            </button>
+            <button
+              type="button"
+              className={mode === "files" ? "is-active" : undefined}
+              onClick={() => setMode("files")}
+            >
+              已处理文件
+            </button>
+          </div>
           {isRecordingActive && (
             <div className={`recording-chip${isPaused ? " is-paused" : ""}`}>
               <span className="recording-dot" />
@@ -379,6 +399,8 @@ export function RecorderApp({ onExit }: RecorderAppProps) {
           <Loader2 size={22} className="spin" />
           <span>正在准备录制引擎…</span>
         </div>
+      ) : mode === "files" ? (
+        <RecordingList dir={settings.outputDir} onError={showError} />
       ) : !permission.screen ? (
         <PermissionGate
           busy={permissionBusy}

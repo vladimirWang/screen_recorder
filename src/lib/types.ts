@@ -120,3 +120,10 @@ export interface MediaScanProgress {
   done: number;
   total: number;
 }
+
+export interface RecordingFile {
+  path: string;
+  name: string;
+  size: number;
+  modifiedMs: number;
+}
