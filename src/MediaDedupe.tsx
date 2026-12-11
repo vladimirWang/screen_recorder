@@ -307,7 +307,8 @@ export function MediaDedupe({ onExit }: MediaDedupeProps) {
             </div>
 
             <p className="media-note">
-              判定标准：文件大小相同，且 blake3 内容哈希完全一致。隐藏文件与隐藏目录会被跳过。
+              判定标准：只比内容，不看文件名 —— 文件大小相同且 blake3 内容哈希完全一致才会归为一组。
+              隐藏文件与隐藏目录会被跳过。
             </p>
           </div>
         </aside>

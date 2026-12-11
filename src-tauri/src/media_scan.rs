@@ -323,3 +323,40 @@ mod tests {
         assert_eq!(result.total_wasted, 0);
     }
 }
+
+#[cfg(test)]
+mod naming_tests {
+    use super::*;
+    use std::fs;
+
+    /// 结论只取决于内容：同名不同内容不分组；不同名同内容要分组。
+    #[test]
+    fn groups_by_content_not_by_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::create_dir_all(root.join("b")).unwrap();
+
+        // 名字相同、内容不同 —— 不能算重复
+        fs::write(root.join("a/photo.jpg"), b"content-AAAA").unwrap();
+        fs::write(root.join("b/photo.jpg"), b"content-BBBB").unwrap();
+
+        // 名字与扩展名都不同、内容相同 —— 必须算重复
+        fs::write(root.join("a/clip.mp4"), b"video-CCCC").unwrap();
+        fs::write(root.join("b/copy of clip.mov"), b"video-CCCC").unwrap();
+
+        let result = scan_dir(root.to_path_buf(), None).unwrap();
+
+        assert_eq!(result.media_files, 4);
+        assert_eq!(result.groups.len(), 1, "只有内容相同的两个视频应成组");
+        let group = &result.groups[0];
+        assert_eq!(group.files.len(), 2);
+        assert_eq!(group.kind, "video");
+        assert!(group.files.iter().any(|file| file.name == "clip.mp4"));
+        assert!(group.files.iter().any(|file| file.name == "copy of clip.mov"));
+        assert!(
+            group.files.iter().all(|file| file.name != "photo.jpg"),
+            "同名但内容不同不应出现在重复组里"
+        );
+    }
+}
