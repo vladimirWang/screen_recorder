@@ -660,6 +660,62 @@ pub fn list_recordings(app: AppHandle, dir: String) -> Result<Vec<RecordingFile>
     Ok(files)
 }
 
+/// 为录制文件生成静态缩略图（Quick Look），带磁盘缓存。
+///
+/// 列表页不能用 `<video src="asset://…">` 加载录制文件：WebKit 会为视频并发发起
+/// Range 请求并经常中途取消，Tauri 在 tokio 线程异步回包时 WKURLSchemeTask 可能已
+/// 停止，`didReceiveResponse` 抛出的 NSException 穿过不可 unwind 的 Rust 边界会直接
+/// abort 整个进程。改成一次性的小图片请求可以避开这个竞态。
+#[tauri::command]
+pub async fn recording_thumbnail(app: AppHandle, path: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(path);
+        let metadata = std::fs::metadata(&path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis())
+            .unwrap_or_default();
+        let key = blake3::hash(
+            format!("{}:{}:{}", path.display(), metadata.len(), modified_ms).as_bytes(),
+        )
+        .to_hex()
+        .to_string();
+
+        let cache_dir = app.path().cache_dir().ok()?.join("thumbnails");
+        std::fs::create_dir_all(&cache_dir).ok()?;
+        let thumb = cache_dir.join(format!("{key}.png"));
+        if !thumb.is_file() {
+            let output = std::process::Command::new("qlmanage")
+                .arg("-t")
+                .arg("-s")
+                .arg("512")
+                .arg("-o")
+                .arg(&cache_dir)
+                .arg(&path)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            // qlmanage 的输出名是「原文件名.png」，改成内容寻址的缓存名。
+            let produced = cache_dir.join(format!("{}.png", path.file_name()?.to_string_lossy()));
+            if !produced.is_file() {
+                return None;
+            }
+            std::fs::rename(&produced, &thumb).ok()?;
+        }
+        let _ = app.asset_protocol_scope().allow_directory(&cache_dir, true);
+        Some(thumb.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|error| format!("生成缩略图失败：{error}"))
+}
+
 #[tauri::command]
 pub fn open_screen_recording_settings() -> Result<(), String> {
     std::process::Command::new("open")

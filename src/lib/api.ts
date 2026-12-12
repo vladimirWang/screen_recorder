@@ -24,6 +24,8 @@ export const api = {
   getRecordingState: () => invoke<RecordingSnapshot>("get_recording_state"),
   defaultOutputDir: () => invoke<string>("get_default_output_dir"),
   listRecordings: (dir: string) => invoke<RecordingFile[]>("list_recordings", { dir }),
+  recordingThumbnail: (path: string) =>
+    invoke<string | null>("recording_thumbnail", { path }),
   openScreenRecordingSettings: () => invoke<void>("open_screen_recording_settings"),
   revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openFile: (path: string) => invoke<void>("open_recording", { path }),

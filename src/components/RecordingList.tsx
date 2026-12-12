@@ -21,8 +21,29 @@ function formatDate(milliseconds: number): string {
 }
 
 function RecordingThumb({ path }: { path: string }) {
+  const [thumb, setThumb] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
-  if (failed) {
+
+  useEffect(() => {
+    let active = true;
+    setThumb(null);
+    setFailed(false);
+    api
+      .recordingThumbnail(path)
+      .then((generated) => {
+        if (!active) return;
+        if (generated) setThumb(generated);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path]);
+
+  if (failed || !thumb) {
     return (
       <span className="rec-thumb rec-thumb-fallback">
         <Film size={16} />
@@ -30,12 +51,11 @@ function RecordingThumb({ path }: { path: string }) {
     );
   }
   return (
-    <video
+    <img
       className="rec-thumb"
-      src={`${convertFileSrc(path)}#t=0.1`}
-      preload="metadata"
-      muted
-      playsInline
+      src={convertFileSrc(thumb)}
+      alt=""
+      loading="lazy"
       onError={() => setFailed(true)}
     />
   );

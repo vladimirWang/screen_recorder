@@ -49,6 +49,7 @@ pub fn run() {
             recorder::get_recording_state,
             recorder::get_default_output_dir,
             recorder::list_recordings,
+            recorder::recording_thumbnail,
             recorder::open_screen_recording_settings,
             recorder::reveal_in_finder,
             recorder::open_recording,
