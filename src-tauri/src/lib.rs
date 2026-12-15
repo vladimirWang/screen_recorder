@@ -1,6 +1,9 @@
+mod accessibility;
+mod input_lock;
 mod media_scan;
 mod recorder;
 
+use input_lock::InputLockState;
 use recorder::RecorderState;
 
 fn shortcut_handler(
@@ -20,7 +23,8 @@ fn shortcut_handler(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    use tauri::Manager;
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -35,6 +39,10 @@ pub fn run() {
                 use tauri::ActivationPolicy;
                 let _ = app.set_activation_policy(ActivationPolicy::Regular);
             }
+            // Restore the persisted binding + max duration, but never restore
+            // the enabled flag (reboot must never auto-lock).
+            let config = input_lock::load_config(&app.handle());
+            app.manage(InputLockState::new(config));
             #[cfg(debug_assertions)]
             maybe_run_smoke_test(app.handle().clone());
             Ok(())
@@ -55,9 +63,27 @@ pub fn run() {
             recorder::open_recording,
             recorder::delete_recording,
             media_scan::scan_duplicate_media,
+            input_lock::list_running_apps,
+            input_lock::get_input_lock_config,
+            input_lock::set_input_lock_config,
+            input_lock::get_input_lock_status,
+            input_lock::enable_input_lock,
+            input_lock::disable_input_lock,
+            input_lock::recheck_input_lock_accessibility,
+            accessibility::check_accessibility_trust,
+            input_lock::open_accessibility_settings,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            // Tear down the input-lock sidecar so the event tap is destroyed
+            // and input is restored, even if the disable path didn't run.
+            let state = app_handle.state::<InputLockState>();
+            input_lock::shutdown(&state);
+        }
+    });
 }
 
 /// Developer smoke test: `LUMEN_SMOKE_TEST=1 npm run tauri dev` records a short

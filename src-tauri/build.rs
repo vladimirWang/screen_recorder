@@ -2,19 +2,19 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Compiles the Swift ScreenCaptureKit helper into `binaries/sc_recorder-<target>`
+/// Compiles a Swift helper (`helper/<name>.swift`) into `binaries/<name>-<target>`
 /// so it can be bundled as a Tauri sidecar.
-fn build_swift_helper() {
+fn build_swift_binary(name: &str) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let target = env::var("TARGET").unwrap_or_else(|_| "aarch64-apple-darwin".into());
     if !target.contains("apple-darwin") {
-        println!("cargo:warning=sc_recorder helper is only built for macOS targets");
+        println!("cargo:warning={name} helper is only built for macOS targets");
         return;
     }
 
-    let source = manifest_dir.join("helper/sc_recorder.swift");
+    let source = manifest_dir.join(format!("helper/{name}.swift"));
     let binaries = manifest_dir.join("binaries");
-    let output = binaries.join(format!("sc_recorder-{target}"));
+    let output = binaries.join(format!("{name}-{target}"));
     println!("cargo:rerun-if-changed={}", source.display());
 
     std::fs::create_dir_all(&binaries).expect("create binaries directory");
@@ -52,18 +52,18 @@ fn build_swift_helper() {
     match result {
         Ok(out) if out.status.success() => {
             ensure_executable(&output);
-            println!("cargo:warning=built sc_recorder screen capture helper");
+            println!("cargo:warning=built {name} helper");
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
             panic!(
-                "failed to compile the ScreenCaptureKit helper with xcrun swiftc.\n\
+                "failed to compile the {name} helper with xcrun swiftc.\n\
                  Install Xcode Command Line Tools (`xcode-select --install`) and retry.\n{stderr}"
             );
         }
         Err(error) => {
             panic!(
-                "could not run `xcrun swiftc` to build the screen capture helper: {error}.\n\
+                "could not run `xcrun swiftc` to build the {name} helper: {error}.\n\
                  Install Xcode Command Line Tools (`xcode-select --install`) and retry."
             );
         }
@@ -96,6 +96,7 @@ fn ensure_executable(path: &Path) {
 }
 
 fn main() {
-    build_swift_helper();
+    build_swift_binary("sc_recorder");
+    build_swift_binary("input_lock");
     tauri_build::build();
 }

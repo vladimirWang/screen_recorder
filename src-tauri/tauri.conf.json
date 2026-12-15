@@ -53,13 +53,15 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/sc_recorder"
+      "binaries/sc_recorder",
+      "binaries/input_lock"
     ],
     "category": "Video",
     "shortDescription": "Lumen Recorder — 原生高清屏幕录制",
     "longDescription": "Lumen Recorder 是一个基于 ScreenCaptureKit 与 Tauri 2 的原生屏幕录制工具，支持显示器/窗口录制、系统声音、暂停与即时预览。",
     "macOS": {
-      "minimumSystemVersion": "14.0"
+      "minimumSystemVersion": "14.0",
+      "signingIdentity": "Lumen Signing"
     }
   }
 }

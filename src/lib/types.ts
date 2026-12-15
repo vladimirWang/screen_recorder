@@ -127,3 +127,28 @@ export interface RecordingFile {
   size: number;
   modifiedMs: number;
 }
+
+export interface RunningApp {
+  bundleId: string;
+  name: string;
+  path: string;
+  running: boolean;
+}
+
+export interface InputLockConfig {
+  targetBundleId: string | null;
+  targetName: string | null;
+  maxSeconds: number;
+}
+
+export interface InputLockStatus {
+  active: boolean;
+  enabled: boolean;
+  targetBundleId: string | null;
+  targetName: string | null;
+  targetRunning: boolean;
+  maxSeconds: number;
+  reason: string;
+  needsAccessibility: boolean;
+  tapCreated: boolean;
+}

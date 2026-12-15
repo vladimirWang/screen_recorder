@@ -1,7 +1,7 @@
-import { ArrowRight, Images, Video } from "lucide-react";
+import { ArrowRight, Images, Lock, Video } from "lucide-react";
 
 interface HomeProps {
-  onOpen: (tool: "recorder" | "media") => void;
+  onOpen: (tool: "recorder" | "media", mode?: "record" | "files" | "lock") => void;
 }
 
 export function Home({ onOpen }: HomeProps) {
@@ -57,6 +57,26 @@ export function Home({ onOpen }: HomeProps) {
             </span>
             <span className="tool-cta">
               查找重复
+              <ArrowRight size={14} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="tool-card"
+            onClick={() => onOpen("recorder", "lock")}
+          >
+            <span className="tool-icon tool-icon-lock">
+              <Lock size={24} />
+            </span>
+            <span className="tool-body">
+              <span className="tool-title">输入锁定</span>
+              <span className="tool-desc">
+                孩子上网课时禁用键盘与触摸板手势，仅保留单指移动、点击与拖拽。
+              </span>
+            </span>
+            <span className="tool-cta">
+              前往设置
               <ArrowRight size={14} />
             </span>
           </button>

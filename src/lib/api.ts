@@ -1,10 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  InputLockConfig,
+  InputLockStatus,
   MediaScanResult,
   PermissionState,
   RecordingFile,
   RecordingResult,
   RecordingStatus,
+  RunningApp,
   SourcesPayload,
   StartRequest,
 } from "./types";
@@ -31,6 +34,26 @@ export const api = {
   openFile: (path: string) => invoke<void>("open_recording", { path }),
   deleteRecording: (path: string) => invoke<void>("delete_recording", { path }),
   scanDuplicateMedia: (dir: string) => invoke<MediaScanResult>("scan_duplicate_media", { dir }),
+  listRunningApps: () => invoke<RunningApp[]>("list_running_apps"),
+  getInputLockConfig: () => invoke<InputLockConfig>("get_input_lock_config"),
+  setInputLockConfig: (
+    targetBundleId: string | null,
+    targetName: string | null,
+    maxSeconds: number,
+  ) =>
+    invoke<InputLockConfig>("set_input_lock_config", {
+      targetBundleId,
+      targetName,
+      maxSeconds,
+    }),
+  getInputLockStatus: () => invoke<InputLockStatus>("get_input_lock_status"),
+  enableInputLock: (bundleId: string, maxSeconds: number) =>
+    invoke<InputLockStatus>("enable_input_lock", { bundleId, maxSeconds }),
+  disableInputLock: () => invoke<InputLockStatus>("disable_input_lock"),
+  recheckInputLockAccessibility: () =>
+    invoke<InputLockStatus>("recheck_input_lock_accessibility"),
+  checkAccessibilityTrust: () => invoke<boolean>("check_accessibility_trust"),
+  openAccessibilitySettings: () => invoke<void>("open_accessibility_settings"),
 };
 
 export function errorMessage(error: unknown): string {
