@@ -887,7 +887,14 @@ switch arguments.command {
 case "list":
     runList(arguments)
 case "check":
-    emit(["event": "permissions", "screen": CGPreflightScreenCaptureAccess(), "platform": "macos"])
+    // Preflight only reports the current state; when it is false we must also
+    // ask the system so macOS shows the permission prompt and registers this
+    // app in System Settings (otherwise the app can never be (re-)granted).
+    var granted = CGPreflightScreenCaptureAccess()
+    if !granted {
+        granted = CGRequestScreenCaptureAccess()
+    }
+    emit(["event": "permissions", "screen": granted, "platform": "macos"])
     exit(0)
 case "snapshot":
     runSnapshot(arguments)

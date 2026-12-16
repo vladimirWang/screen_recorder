@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:build:install": "tauri build && cp -R \"src-tauri/target/release/bundle/macos/Lumen Recorder.app\" /Applications/"
+    "tauri:build:install": "tauri build && rm -rf \"/Applications/Lumen Recorder.app\" && cp -R \"src-tauri/target/release/bundle/macos/Lumen Recorder.app\" /Applications/ && rm -rf \"src-tauri/target/release/bundle/macos/Lumen Recorder.app\""
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

@@ -61,7 +61,8 @@
     "longDescription": "Lumen Recorder 是一个基于 ScreenCaptureKit 与 Tauri 2 的原生屏幕录制工具，支持显示器/窗口录制、系统声音、暂停与即时预览。",
     "macOS": {
       "minimumSystemVersion": "14.0",
-      "signingIdentity": "Lumen Signing"
+      "signingIdentity": "Lumen Signing",
+      "entitlements": "Entitlements.plist"
     }
   }
 }
