@@ -40,11 +40,17 @@ export const api = {
     targetBundleId: string | null,
     targetName: string | null,
     maxSeconds: number,
+    hideDock: boolean,
+    blockKeyboard: boolean,
+    singleFingerOnly: boolean,
   ) =>
     invoke<InputLockConfig>("set_input_lock_config", {
       targetBundleId,
       targetName,
       maxSeconds,
+      hideDock,
+      blockKeyboard,
+      singleFingerOnly,
     }),
   getInputLockStatus: () => invoke<InputLockStatus>("get_input_lock_status"),
   enableInputLock: (bundleId: string, maxSeconds: number) =>

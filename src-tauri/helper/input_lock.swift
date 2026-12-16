@@ -6,7 +6,7 @@
 //
 // Stdin commands (daemon):
 //   status
-//   enable <bundleId> <maxSeconds>
+//   enable <bundleId> <maxSeconds> <blockKeyboard> <singleFingerOnly> <hideDock>
 //   disable
 //   quit
 //
@@ -15,15 +15,17 @@
 //   {"event":"apps","items":[{bundleId,name,path,running}]}
 //   {"event":"status","active":bool,"enabled":bool,"targetBundleId":String?,
 //     "targetRunning":bool,"maxSeconds":Int,"reason":String,"needsAccessibility":bool,
-//     "tapCreated":bool}
+//     "tapCreated":bool,"blockKeyboard":bool,"singleFingerOnly":bool,"hideDock":bool}
 //   {"event":"cmd_q"}
 //
-// When active: keyboard is fully blocked (except Cmd-Q, which exits this
-// process so the parent app quits and input is restored), and the trackpad is
-// restricted to single-finger use. Single-finger events (move + left click +
-// left drag) are intentionally NOT in the event mask, so the system delivers
-// them untouched — this guarantees the MouseDown→Dragged→MouseUp state machine
-// is never disturbed (drag-to-draw keeps working).
+// When active the three options are applied independently:
+//   blockKeyboard    — keyboard keyDown/keyUp/flagsChanged are swallowed
+//   singleFingerOnly — right/other mouse buttons, scroll and gestures are swallowed
+//   hideDock         — the Dock is auto-hidden and clicks/moves in the bottom
+//                      strip are swallowed so it cannot be revealed or used
+// Single-finger left mouse events are never swallowed (except clicks inside the
+// bottom strip when hideDock is on), so the MouseDown→Dragged→MouseUp state
+// machine used for drag-to-draw is never disturbed.
 
 import AppKit
 import ApplicationServices
@@ -65,9 +67,103 @@ final class InputLockController {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
+    // Independently switchable behaviours, all on by default.
+    private var blockKeyboard = true
+    private var singleFingerOnly = true
+    private var hideDock = true
+    private var dockHiddenByUs = false
+    private let dockStripHeight: CGFloat = 96
+
     var needsAccessibility: Bool { !AXIsProcessTrusted() }
 
+    // MARK: Dock state (restored on unlock / crash recovery)
+
+    private var dockStatePath: String {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = (base ?? URL(fileURLWithPath: NSTemporaryDirectory()))
+            .appendingPathComponent("com.lumen.recorder", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("dock_autohide.state").path
+    }
+
+    private func readDockAutohide() -> Bool? {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        task.arguments = ["read", "com.apple.dock", "autohide"]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+        } catch {
+            return nil
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    }
+
+    private func writeDockAutohide(_ value: Bool) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+        task.arguments = ["write", "com.apple.dock", "autohide", "-bool", value ? "true" : "false"]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try? task.run()
+        task.waitUntilExit()
+
+        // Dock only picks up the new preference after a restart.
+        let kill = Process()
+        kill.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        kill.arguments = ["Dock"]
+        kill.standardOutput = FileHandle.nullDevice
+        kill.standardError = FileHandle.nullDevice
+        try? kill.run()
+        kill.waitUntilExit()
+    }
+
+    private func applyDockHidden() {
+        guard !dockHiddenByUs else { return }
+        dockHiddenByUs = true
+        let path = dockStatePath
+        // `defaults` + `killall Dock` take a moment; keep the run loop free so
+        // the event tap keeps answering.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            guard let original = self.readDockAutohide(), !original else { return }
+            // Remember what the user had so it can be restored exactly.
+            try? "0".write(toFile: path, atomically: true, encoding: .utf8)
+            self.writeDockAutohide(true)
+        }
+    }
+
+    private func restoreDock() {
+        guard dockHiddenByUs else { return }
+        dockHiddenByUs = false
+        let path = dockStatePath
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            guard let saved = try? String(contentsOfFile: path, encoding: .utf8) else {
+                return
+            }
+            try? FileManager.default.removeItem(atPath: path)
+            self.writeDockAutohide(saved.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+        }
+    }
+
+    /// If a previous run crashed while the Dock was hidden, put it back.
+    private func restoreDockIfStale() {
+        guard let saved = try? String(contentsOfFile: dockStatePath, encoding: .utf8) else {
+            return
+        }
+        try? FileManager.default.removeItem(atPath: dockStatePath)
+        writeDockAutohide(saved.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
+    }
+
     func run() {
+        restoreDockIfStale()
+
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
                            object: nil, queue: .main) { [weak self] _ in
@@ -97,7 +193,7 @@ final class InputLockController {
     // MARK: Commands
 
     private func handle(_ command: String) {
-        let parts = command.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        let parts = command.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true)
         let name = parts.first.map(String.init) ?? ""
         switch name {
         case "status":
@@ -110,6 +206,9 @@ final class InputLockController {
             }
             targetBundleId = String(parts[1])
             maxSeconds = max(0, seconds)
+            blockKeyboard = parts.count > 3 ? parts[3] == "1" : true
+            singleFingerOnly = parts.count > 4 ? parts[4] == "1" : true
+            hideDock = parts.count > 5 ? parts[5] == "1" : true
             enabled = true
             reevaluate(reason: "enabled")
         case "disable":
@@ -164,6 +263,11 @@ final class InputLockController {
         }
 
         active = nextActive
+        if active && hideDock {
+            applyDockHidden()
+        } else {
+            restoreDock()
+        }
         let finalReason: String
         if active {
             finalReason = "active"
@@ -205,6 +309,9 @@ final class InputLockController {
             "reason": reason,
             "needsAccessibility": needsAccessibility,
             "tapCreated": tap != nil,
+            "blockKeyboard": blockKeyboard,
+            "singleFingerOnly": singleFingerOnly,
+            "hideDock": hideDock,
             "activeChanged": activeChanged,
         ]
         if let target = targetBundleId {
@@ -220,6 +327,7 @@ final class InputLockController {
         guard !needsAccessibility else { return }
 
         let mask: CGEventMask = maskBit(.keyDown) | maskBit(.keyUp) | maskBit(.flagsChanged)
+            | maskBit(.leftMouseDown)
             | maskBit(.rightMouseDown) | maskBit(.rightMouseUp) | maskBit(.rightMouseDragged)
             | maskBit(.otherMouseDown) | maskBit(.otherMouseUp) | maskBit(.otherMouseDragged)
             | maskBit(.scrollWheel)
@@ -269,23 +377,55 @@ final class InputLockController {
         }
 
         switch type {
-        case .keyDown, .keyUp, .flagsChanged,
-             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+        case .keyDown, .keyUp, .flagsChanged:
+            // Keyboard: swallowed only when the option is on.
+            return blockKeyboard ? nil : Unmanaged.passUnretained(event)
+        case .rightMouseDown, .rightMouseUp, .rightMouseDragged,
              .otherMouseDown, .otherMouseUp, .otherMouseDragged,
              .scrollWheel, eventRotate, eventGesture, eventMagnify, eventSmartMagnify:
-            return nil
+            // Trackpad extras: only single-finger move/click/drag allowed.
+            return singleFingerOnly ? nil : Unmanaged.passUnretained(event)
+        case .leftMouseDown:
+            // Only clicks inside the Dock strip are swallowed, so clicks and
+            // drags elsewhere keep their untouched MouseDown→MouseUp state.
+            if hideDock && isInDockStrip(event) {
+                return nil
+            }
+            return Unmanaged.passUnretained(event)
         default:
             return Unmanaged.passUnretained(event)
         }
     }
 
+    /// Bottom strip of the main display, where the (auto-hidden) Dock lives.
+    private func isInDockStrip(_ event: CGEvent) -> Bool {
+        guard let screen = NSScreen.screens.first else { return false }
+        let location = event.location
+        let frame = screen.frame
+        guard location.x >= 0, location.x <= frame.width else { return false }
+        return location.y >= frame.height - dockStripHeight
+    }
+
     private func quit() {
         cancelWatchdog()
+        // Restore the Dock synchronously: the process is about to exit and an
+        // async task would never run.
+        restoreDockSync()
         if let tap = tap {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
         CFRunLoopStop(CFRunLoopGetCurrent())
         exit(0)
+    }
+
+    private func restoreDockSync() {
+        guard dockHiddenByUs else { return }
+        dockHiddenByUs = false
+        guard let saved = try? String(contentsOfFile: dockStatePath, encoding: .utf8) else {
+            return
+        }
+        try? FileManager.default.removeItem(atPath: dockStatePath)
+        writeDockAutohide(saved.trimmingCharacters(in: .whitespacesAndNewlines) == "1")
     }
 }
 

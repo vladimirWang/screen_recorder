@@ -21,6 +21,13 @@ pub struct InputLockStatus {
     pub needs_accessibility: bool,
     #[serde(default)]
     pub tap_created: bool,
+    pub hide_dock: bool,
+    pub block_keyboard: bool,
+    pub single_finger_only: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -29,6 +36,12 @@ pub struct InputLockConfig {
     pub target_bundle_id: Option<String>,
     pub target_name: Option<String>,
     pub max_seconds: u64,
+    #[serde(default = "default_true")]
+    pub hide_dock: bool,
+    #[serde(default = "default_true")]
+    pub block_keyboard: bool,
+    #[serde(default = "default_true")]
+    pub single_finger_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +79,9 @@ impl InputLockState {
         status.target_bundle_id = config.target_bundle_id.clone();
         status.target_name = config.target_name.clone();
         status.max_seconds = config.max_seconds;
+        status.hide_dock = config.hide_dock;
+        status.block_keyboard = config.block_keyboard;
+        status.single_finger_only = config.single_finger_only;
         status.reason = "switch_off".into();
         Self(Arc::new(Mutex::new(InputLockInner {
             child: None,
@@ -287,11 +303,17 @@ pub fn set_input_lock_config(
     target_bundle_id: Option<String>,
     target_name: Option<String>,
     max_seconds: u64,
+    hide_dock: bool,
+    block_keyboard: bool,
+    single_finger_only: bool,
 ) -> Result<InputLockConfig, String> {
     let config = InputLockConfig {
         target_bundle_id,
         target_name,
         max_seconds,
+        hide_dock,
+        block_keyboard,
+        single_finger_only,
     };
     save_config(&app, &config)?;
     let mut inner = state.0.lock().unwrap();
@@ -299,6 +321,9 @@ pub fn set_input_lock_config(
     inner.status.target_bundle_id = config.target_bundle_id.clone();
     inner.status.target_name = config.target_name.clone();
     inner.status.max_seconds = config.max_seconds;
+    inner.status.hide_dock = config.hide_dock;
+    inner.status.block_keyboard = config.block_keyboard;
+    inner.status.single_finger_only = config.single_finger_only;
     Ok(config)
 }
 
@@ -323,7 +348,23 @@ pub async fn enable_input_lock(
         kill_daemon(&state);
     }
     ensure_daemon(&app, &state).await?;
-    send_command(&state, &format!("enable {bundle_id} {max_seconds}"))?;
+    let (block_keyboard, single_finger_only, hide_dock) = {
+        let inner = state.0.lock().unwrap();
+        (
+            inner.config.block_keyboard,
+            inner.config.single_finger_only,
+            inner.config.hide_dock,
+        )
+    };
+    send_command(
+        &state,
+        &format!(
+            "enable {bundle_id} {max_seconds} {} {} {}",
+            u8::from(block_keyboard),
+            u8::from(single_finger_only),
+            u8::from(hide_dock)
+        ),
+    )?;
     // The daemon emits a status event asynchronously; return current snapshot.
     Ok(state.0.lock().unwrap().status.clone())
 }

@@ -8,6 +8,18 @@ import { Lock, RefreshCw, Shield, TriangleAlert, Unlock } from "lucide-react";
 const DEFAULT_MAX_MINUTES = 30;
 const EVENT_NAME = "input-lock://status";
 
+type OptionKey = "hideDock" | "blockKeyboard" | "singleFingerOnly";
+
+const LOCK_OPTIONS: { key: OptionKey; label: string; hint: string }[] = [
+  { key: "hideDock", label: "隐藏 Dock", hint: "底部程序坞自动隐藏且点击无效" },
+  { key: "blockKeyboard", label: "禁用键盘", hint: "所有按键失效（⌘Q 退出除外）" },
+  {
+    key: "singleFingerOnly",
+    label: "仅允许触摸板单指",
+    hint: "保留单指移动、点击与拖拽画圈，拦截滚动 / 捏合 / 右键",
+  },
+];
+
 function statusText(status: InputLockStatus | null): string {
   if (!status) return "正在读取状态…";
   if (status.active) return "输入已锁定";
@@ -32,6 +44,9 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
     targetBundleId: null,
     targetName: null,
     maxSeconds: DEFAULT_MAX_MINUTES * 60,
+    hideDock: true,
+    blockKeyboard: true,
+    singleFingerOnly: true,
   });
   const [status, setStatus] = useState<InputLockStatus | null>(null);
   const [apps, setApps] = useState<RunningApp[]>([]);
@@ -128,6 +143,9 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
           next.targetBundleId,
           next.targetName,
           next.maxSeconds,
+          next.hideDock,
+          next.blockKeyboard,
+          next.singleFingerOnly,
         );
         setConfig(saved);
       } catch (err) {
@@ -135,6 +153,15 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
       }
     },
     [onError],
+  );
+
+  const toggleOption = useCallback(
+    (key: OptionKey) => {
+      const next = { ...config, [key]: !config[key] };
+      setConfig(next);
+      void persistConfig(next);
+    },
+    [config, persistConfig],
   );
 
   const pickTarget = useCallback(
@@ -170,7 +197,14 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
           return;
         }
         const secs = Math.max(60, maxMinutes * 60);
-        await api.setInputLockConfig(config.targetBundleId, config.targetName, secs);
+        await api.setInputLockConfig(
+          config.targetBundleId,
+          config.targetName,
+          secs,
+          config.hideDock,
+          config.blockKeyboard,
+          config.singleFingerOnly,
+        );
         await api.enableInputLock(config.targetBundleId, secs);
       }
     } catch (err) {
@@ -339,8 +373,7 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
           </div>
 
           <p className="il-hint">
-            可搜索已安装但未运行的应用；目标运行中且开关开启时，键盘禁用，触摸板仅保留单指移动 /
-            点击 / 拖拽。
+            可搜索已安装但未运行的应用；目标运行中且开关开启时，按下方选择的范围锁定。
           </p>
         </div>
 
@@ -356,6 +389,31 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
             disabled={busy}
           />
           <p className="il-hint">到达设定时长后自动恢复输入，最长 720 分钟。</p>
+        </div>
+
+        <div className="il-field">
+          <label>锁定范围</label>
+          <div className="il-options">
+            {LOCK_OPTIONS.map((option) => (
+              <label key={option.key} className="il-option">
+                <input
+                  type="checkbox"
+                  checked={config[option.key]}
+                  disabled={busy || Boolean(status?.active)}
+                  onChange={() => toggleOption(option.key)}
+                />
+                <span className="il-option-text">
+                  <span className="il-option-label">{option.label}</span>
+                  <span className="il-option-hint">{option.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="il-hint">
+            {status?.active
+              ? "锁定中无法修改，解除锁定后可重新选择。"
+              : "可任意组合；至少选择一项，否则锁定没有实际效果。"}
+          </p>
         </div>
 
         {accessWarn && (
@@ -399,8 +457,15 @@ export function InputLockPanel({ onError }: { onError: (message: string) => void
         </button>
 
         <p className="il-note">
-          锁定期间键盘全禁用；触摸板仅保留单指移动、点击与拖拽画圈，双指滚动 / 捏合 /
-          右键等手势会被拦截。随时按 ⌘Q 退出软件即可立即恢复输入。关机或重启后锁定失效。
+          {status?.active
+            ? `当前已生效：${[
+                status.hideDock ? "Dock 隐藏" : null,
+                status.blockKeyboard ? "键盘禁用" : null,
+                status.singleFingerOnly ? "触摸板仅单指" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "未选择任何限制项"}。随时按 ⌘Q 退出软件即可立即恢复输入。关机或重启后锁定失效。`
+            : "锁定期间按上方勾选项生效。随时按 ⌘Q 退出软件即可立即恢复输入。关机或重启后锁定失效。"}
         </p>
       </div>
     </div>

@@ -139,6 +139,9 @@ export interface InputLockConfig {
   targetBundleId: string | null;
   targetName: string | null;
   maxSeconds: number;
+  hideDock: boolean;
+  blockKeyboard: boolean;
+  singleFingerOnly: boolean;
 }
 
 export interface InputLockStatus {
@@ -151,4 +154,7 @@ export interface InputLockStatus {
   reason: string;
   needsAccessibility: boolean;
   tapCreated: boolean;
+  hideDock: boolean;
+  blockKeyboard: boolean;
+  singleFingerOnly: boolean;
 }
