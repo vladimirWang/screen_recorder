@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { Film, FolderSearch, Loader2, Play, RefreshCw, Trash2, Video } from "lucide-react";
 
 import { api, errorMessage } from "../lib/api";
@@ -64,8 +65,8 @@ function RecordingThumb({ path }: { path: string }) {
 export function RecordingList({ dir, onError }: RecordingListProps) {
   const [files, setFiles] = useState<RecordingFile[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"all" | "failed">("all");
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -84,13 +85,13 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
   }, [load]);
 
   const remove = async (file: RecordingFile) => {
-    if (confirming !== file.path) {
-      setConfirming(file.path);
-      window.setTimeout(() => {
-        setConfirming((current) => (current === file.path ? null : current));
-      }, 3500);
-      return;
-    }
+    const confirmed = await confirm(`确定删除「${file.name}」？文件会直接从磁盘移除，无法恢复。`, {
+      title: "删除录制文件",
+      kind: "warning",
+      okLabel: "删除",
+      cancelLabel: "取消",
+    });
+    if (!confirmed) return;
     setDeleting(file.path);
     try {
       await api.deleteRecording(file.path);
@@ -99,11 +100,13 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
       onError(errorMessage(error));
     } finally {
       setDeleting(null);
-      setConfirming(null);
     }
   };
 
   const totalBytes = files?.reduce((sum, file) => sum + file.size, 0) ?? 0;
+  const failedCount = files?.filter((file) => file.failed).length ?? 0;
+  const visibleFiles =
+    filter === "failed" ? (files?.filter((file) => file.failed) ?? null) : files;
 
   return (
     <div className="files-view">
@@ -115,15 +118,35 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
             {friendlyPath(dir)}
           </div>
         </div>
-        <button
-          type="button"
-          className="ghost-button"
-          onClick={() => void load()}
-          disabled={refreshing}
-        >
-          <RefreshCw size={14} className={refreshing ? "spin" : undefined} />
-          刷新
-        </button>
+        <div className="files-head-actions">
+          <div className="files-filter">
+            <button
+              type="button"
+              className={`files-filter-item${filter === "all" ? " active" : ""}`}
+              onClick={() => setFilter("all")}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className={`files-filter-item${filter === "failed" ? " active" : ""}`}
+              onClick={() => setFilter("failed")}
+              disabled={failedCount === 0}
+              title={failedCount === 0 ? "暂无录制失败的文件" : undefined}
+            >
+              录制失败{failedCount > 0 ? ` (${failedCount})` : ""}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => void load()}
+            disabled={refreshing}
+          >
+            <RefreshCw size={14} className={refreshing ? "spin" : undefined} />
+            刷新
+          </button>
+        </div>
       </div>
 
       {files === null ? (
@@ -139,9 +162,17 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
           <h3>还没有已处理的文件</h3>
           <p>完成一次录制后，保存位置下的录制文件会出现在这里。</p>
         </div>
+      ) : visibleFiles && visibleFiles.length === 0 ? (
+        <div className="files-state">
+          <span className="files-state-icon">
+            <Video size={22} />
+          </span>
+          <h3>没有录制失败的文件</h3>
+          <p>当前保存位置下的录制都已完成。</p>
+        </div>
       ) : (
         <ul className="files-list">
-          {files.map((file) => (
+          {(visibleFiles ?? []).map((file) => (
             <li className="rec-file" key={file.path}>
               <RecordingThumb path={file.path} />
               <div className="rec-info">
@@ -150,6 +181,14 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
                 </span>
                 <span className="rec-meta">
                   {formatBytes(file.size)} · {formatDate(file.modifiedMs)}
+                  {file.failed && (
+                    <span
+                      className="rec-badge-failed"
+                      title={file.failureReason ?? "录制过程中出错，文件可能不完整"}
+                    >
+                      录制失败
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="rec-actions">
@@ -177,8 +216,8 @@ export function RecordingList({ dir, onError }: RecordingListProps) {
                 </button>
                 <button
                   type="button"
-                  className={`rec-action danger${confirming === file.path ? " is-confirming" : ""}`}
-                  title={confirming === file.path ? "再次点击确认删除" : "删除"}
+                  className="rec-action danger"
+                  title="删除"
                   onClick={() => void remove(file)}
                   disabled={deleting === file.path}
                 >

@@ -126,6 +126,8 @@ export interface RecordingFile {
   name: string;
   size: number;
   modifiedMs: number;
+  failed: boolean;
+  failureReason: string | null;
 }
 
 export interface RunningApp {

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -264,7 +266,7 @@ fn handle_line(app: &AppHandle, line: &str, output_path: &str) {
             inner.status.error = None;
             inner.child = None;
             inner.last = Some(RecordingResult {
-                path,
+                path: path.clone(),
                 duration_ms,
                 bytes,
                 width: inner.status.width,
@@ -274,6 +276,17 @@ fn handle_line(app: &AppHandle, line: &str, output_path: &str) {
                 created_at: chrono::Local::now().to_rfc3339(),
             });
             drop(inner);
+            append_history(
+                app,
+                &RecordingHistoryEntry {
+                    path,
+                    status: "ok".into(),
+                    finished_ms: now_ms(),
+                    duration_ms,
+                    bytes,
+                    error: None,
+                },
+            );
             unregister_shortcuts(app);
             restore_main_ui(app);
             emit_status(app);
@@ -282,8 +295,25 @@ fn handle_line(app: &AppHandle, line: &str, output_path: &str) {
         "error" => {
             inner.status.state = "error".into();
             inner.status.error = value["message"].as_str().map(str::to_string);
+            let path = inner.status.path.clone();
+            let message = inner.status.error.clone();
+            let duration_ms = inner.status.duration_ms;
+            let bytes = inner.status.bytes;
             inner.child = None;
             drop(inner);
+            if let Some(path) = path {
+                append_history(
+                    app,
+                    &RecordingHistoryEntry {
+                        path,
+                        status: "failed".into(),
+                        finished_ms: now_ms(),
+                        duration_ms,
+                        bytes,
+                        error: message,
+                    },
+                );
+            }
             unregister_shortcuts(app);
             restore_main_ui(app);
             emit_status(app);
@@ -314,7 +344,24 @@ fn handle_terminated(app: &AppHandle, code: Option<i32>) {
         code.map(|value| value.to_string())
             .unwrap_or_else(|| "unknown".into())
     ));
+    let path = inner.status.path.clone();
+    let message = inner.status.error.clone();
+    let duration_ms = inner.status.duration_ms;
+    let bytes = inner.status.bytes;
     drop(inner);
+    if let Some(path) = path {
+        append_history(
+            app,
+            &RecordingHistoryEntry {
+                path,
+                status: "failed".into(),
+                finished_ms: now_ms(),
+                duration_ms,
+                bytes,
+                error: message,
+            },
+        );
+    }
     unregister_shortcuts(app);
     restore_main_ui(app);
     emit_status(app);
@@ -606,6 +653,71 @@ pub struct RecordingFile {
     pub name: String,
     pub size: u64,
     pub modified_ms: u64,
+    /// 录制流程明确失败过（引擎报错或异常退出）。
+    pub failed: bool,
+    pub failure_reason: Option<String>,
+}
+
+/// 一次录制的最终结果，落盘后供列表页筛选。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordingHistoryEntry {
+    path: String,
+    /// "ok" 或 "failed"
+    status: String,
+    finished_ms: u64,
+    #[serde(default)]
+    duration_ms: u64,
+    #[serde(default)]
+    bytes: u64,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn history_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("recording-history.jsonl"))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn append_history(app: &AppHandle, entry: &RecordingHistoryEntry) {
+    let Some(path) = history_path(app) else {
+        return;
+    };
+    let Ok(line) = serde_json::to_string(entry) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn load_history(app: &AppHandle) -> HashMap<String, RecordingHistoryEntry> {
+    let mut map = HashMap::new();
+    let Some(path) = history_path(app) else {
+        return map;
+    };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return map;
+    };
+    for line in content.lines() {
+        if let Ok(entry) = serde_json::from_str::<RecordingHistoryEntry>(line) {
+            // 后写入的结果覆盖先前的（同一路径重录时以最新一次为准）。
+            map.insert(entry.path.clone(), entry);
+        }
+    }
+    map
 }
 
 /// 列出保存位置下已生成的录制文件，按修改时间倒序。
@@ -621,6 +733,7 @@ pub fn list_recordings(app: AppHandle, dir: String) -> Result<Vec<RecordingFile>
         Err(_) => return Ok(Vec::new()),
     };
     let _ = app.asset_protocol_scope().allow_directory(&dir, false);
+    let history = load_history(&app);
 
     let mut files: Vec<RecordingFile> = Vec::new();
     for entry in entries.flatten() {
@@ -649,11 +762,15 @@ pub fn list_recordings(app: AppHandle, dir: String) -> Result<Vec<RecordingFile>
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_millis() as u64)
             .unwrap_or(0);
+        let path_string = path.to_string_lossy().into_owned();
+        let record = history.get(&path_string);
         files.push(RecordingFile {
-            path: path.to_string_lossy().into_owned(),
+            path: path_string,
             name,
             size: meta.len(),
             modified_ms,
+            failed: record.map(|item| item.status == "failed").unwrap_or(false),
+            failure_reason: record.and_then(|item| item.error.clone()),
         });
     }
     files.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));

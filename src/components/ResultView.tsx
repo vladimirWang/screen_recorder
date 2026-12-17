@@ -31,21 +31,14 @@ interface ResultViewProps {
 }
 
 export function ResultView({ result, onReveal, onOpen, onDelete, onRestart }: ResultViewProps) {
-  const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const handleDelete = async () => {
-    if (!confirming) {
-      setConfirming(true);
-      window.setTimeout(() => setConfirming(false), 3500);
-      return;
-    }
     setDeleting(true);
     try {
       await onDelete();
     } finally {
       setDeleting(false);
-      setConfirming(false);
     }
   };
 
@@ -130,12 +123,12 @@ export function ResultView({ result, onReveal, onOpen, onDelete, onRestart }: Re
             </button>
             <button
               type="button"
-              className={`text-button danger${confirming ? " is-confirming" : ""}`}
+              className="text-button danger"
               onClick={handleDelete}
               disabled={deleting}
             >
               <Trash2 size={14} />
-              {deleting ? "正在删除…" : confirming ? "再次点击确认删除" : "删除这段录制"}
+              {deleting ? "正在删除…" : "删除这段录制"}
             </button>
           </div>
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { confirm, open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AppWindow,
   ArrowLeft,
@@ -316,6 +316,14 @@ export function RecorderApp({ onExit, initialMode }: RecorderAppProps) {
 
   const deleteResult = async () => {
     if (!result) return;
+    const name = result.path.split("/").pop() ?? result.path;
+    const confirmed = await confirm(`确定删除「${name}」？文件会直接从磁盘移除，无法恢复。`, {
+      title: "删除录制文件",
+      kind: "warning",
+      okLabel: "删除",
+      cancelLabel: "取消",
+    });
+    if (!confirmed) return;
     try {
       await api.deleteRecording(result.path);
       setResult(null);
@@ -357,29 +365,24 @@ export function RecorderApp({ onExit, initialMode }: RecorderAppProps) {
         </div>
 
         <div className="titlebar-right">
-          <div className="segmented tiny mode-switch">
-            <button
-              type="button"
-              className={mode === "record" ? "is-active" : undefined}
-              onClick={() => setMode("record")}
-            >
-              录制
-            </button>
-            <button
-              type="button"
-              className={mode === "files" ? "is-active" : undefined}
-              onClick={() => setMode("files")}
-            >
-              已处理文件
-            </button>
-            <button
-              type="button"
-              className={mode === "lock" ? "is-active" : undefined}
-              onClick={() => setMode("lock")}
-            >
-              输入锁定
-            </button>
-          </div>
+          {mode !== "lock" && (
+            <div className="segmented tiny mode-switch">
+              <button
+                type="button"
+                className={mode === "record" ? "is-active" : undefined}
+                onClick={() => setMode("record")}
+              >
+                录制
+              </button>
+              <button
+                type="button"
+                className={mode === "files" ? "is-active" : undefined}
+                onClick={() => setMode("files")}
+              >
+                已处理文件
+              </button>
+            </div>
+          )}
           {isRecordingActive && (
             <div className={`recording-chip${isPaused ? " is-paused" : ""}`}>
               <span className="recording-dot" />
