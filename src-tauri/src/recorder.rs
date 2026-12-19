@@ -791,27 +791,36 @@ pub fn list_recordings(app: AppHandle, dir: String) -> Result<Vec<RecordingFile>
 /// Range 请求并经常中途取消，Tauri 在 tokio 线程异步回包时 WKURLSchemeTask 可能已
 /// 停止，`didReceiveResponse` 抛出的 NSException 穿过不可 unwind 的 Rust 边界会直接
 /// abort 整个进程。改成一次性的小图片请求可以避开这个竞态。
+/// 缩略图缓存的键：路径 + 大小 + 修改时间，内容寻址，录制文件变化即失效。
+fn thumbnail_key(path: &std::path::Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    Some(
+        blake3::hash(format!("{}:{}:{}", path.display(), metadata.len(), modified_ms).as_bytes())
+            .to_hex()
+            .to_string(),
+    )
+}
+
+fn thumbnail_cache_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().cache_dir().ok().map(|dir| dir.join("thumbnails"))
+}
+
 #[tauri::command]
 pub async fn recording_thumbnail(app: AppHandle, path: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(path);
-        let metadata = std::fs::metadata(&path).ok()?;
-        if !metadata.is_file() {
-            return None;
-        }
-        let modified_ms = metadata
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis())
-            .unwrap_or_default();
-        let key = blake3::hash(
-            format!("{}:{}:{}", path.display(), metadata.len(), modified_ms).as_bytes(),
-        )
-        .to_hex()
-        .to_string();
+        let key = thumbnail_key(&path)?;
 
-        let cache_dir = app.path().cache_dir().ok()?.join("thumbnails");
+        let cache_dir = thumbnail_cache_dir(&app)?;
         std::fs::create_dir_all(&cache_dir).ok()?;
         let thumb = cache_dir.join(format!("{key}.png"));
         if !thumb.is_file() {
@@ -833,6 +842,8 @@ pub async fn recording_thumbnail(app: AppHandle, path: String) -> Result<Option<
                 return None;
             }
             std::fs::rename(&produced, &thumb).ok()?;
+            // 极端情况下重命名失败时，别把 qlmanage 的中间产物留在缓存目录里。
+            let _ = std::fs::remove_file(&produced);
         }
         let _ = app.asset_protocol_scope().allow_directory(&cache_dir, true);
         Some(thumb.to_string_lossy().into_owned())
@@ -870,8 +881,14 @@ pub fn open_recording(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn delete_recording(path: String) -> Result<(), String> {
+pub fn delete_recording(app: AppHandle, path: String) -> Result<(), String> {
+    // 先算好缩略图缓存名（依赖文件大小与修改时间），删除文件后就再也算不出来了。
+    let cached_thumb = thumbnail_key(std::path::Path::new(&path))
+        .and_then(|key| thumbnail_cache_dir(&app).map(|dir| dir.join(format!("{key}.png"))));
     std::fs::remove_file(&path).map_err(|error| format!("无法删除文件：{error}"))?;
+    if let Some(thumb) = cached_thumb {
+        let _ = std::fs::remove_file(thumb);
+    }
     Ok(())
 }
 
