@@ -3,8 +3,9 @@ import { useState } from "react";
 import { Home } from "./Home";
 import { RecorderApp } from "./RecorderApp";
 import { MediaDedupe } from "./MediaDedupe";
+import { VideoEditor } from "./VideoEditor";
 
-type Tool = "home" | "recorder" | "media";
+type Tool = "home" | "recorder" | "media" | "editor";
 
 export default function App() {
   const [tool, setTool] = useState<Tool>("home");
@@ -28,6 +29,7 @@ export default function App() {
         <RecorderApp initialMode={recorderMode} onExit={() => setTool("home")} />
       )}
       {tool === "media" && <MediaDedupe onExit={() => setTool("home")} />}
+      {tool === "editor" && <VideoEditor onExit={() => setTool("home")} />}
     </div>
   );
 }

@@ -514,5 +514,8 @@ if arguments.first == "list-apps" {
 }
 
 _ = NSApplication.shared
+// 与主 App 共享 Bundle 时，默认激活策略会让系统在 Dock 里多出一个
+// 永远「正在启动」的图标；这里明确禁止成为前台应用。
+NSApp.setActivationPolicy(.prohibited)
 let controller = InputLockController()
 controller.run()

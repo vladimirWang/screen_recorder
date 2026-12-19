@@ -33,6 +33,9 @@ export const api = {
   revealInFinder: (path: string) => invoke<void>("reveal_in_finder", { path }),
   openFile: (path: string) => invoke<void>("open_recording", { path }),
   deleteRecording: (path: string) => invoke<void>("delete_recording", { path }),
+  startTranscode: (inputPath: string, quality: string) =>
+    invoke<string>("start_transcode", { inputPath, quality }),
+  cancelTranscode: () => invoke<void>("cancel_transcode"),
   scanDuplicateMedia: (dir: string) => invoke<MediaScanResult>("scan_duplicate_media", { dir }),
   listRunningApps: () => invoke<RunningApp[]>("list_running_apps"),
   getInputLockConfig: () => invoke<InputLockConfig>("get_input_lock_config"),

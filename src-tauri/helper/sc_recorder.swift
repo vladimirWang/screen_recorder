@@ -377,7 +377,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let fps: Int
     private let bitratePerSecond: Double
 
-    init(outputURL: URL, fileType: AVFileType, width: Int, height: Int, fps: Int, bitrate: Int, withAudio: Bool) throws {
+    init(outputURL: URL, fileType: AVFileType, width: Int, height: Int, fps: Int, bitrate: Int, withAudio: Bool, codec: String) throws {
         self.outputURL = outputURL
         self.fileType = fileType
         self.fps = fps
@@ -385,11 +385,21 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         self.minFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         try? FileManager.default.removeItem(at: outputURL)
 
+        let isHEVC = codec == "hevc"
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: fileType)
         writer.shouldOptimizeForNetworkUse = true
 
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: bitrate,
+            AVVideoExpectedSourceFrameRateKey: fps,
+            AVVideoMaxKeyFrameIntervalKey: fps * 2,
+            AVVideoAllowFrameReorderingKey: true,
+        ]
+        if !isHEVC {
+            compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel
+        }
         let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoColorPropertiesKey: [
@@ -397,13 +407,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoExpectedSourceFrameRateKey: fps,
-                AVVideoMaxKeyFrameIntervalKey: fps * 2,
-                AVVideoAllowFrameReorderingKey: true,
-            ],
+            AVVideoCompressionPropertiesKey: compression,
         ]
         guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
             throw NSError(domain: "sc_recorder", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unsupported video settings \(width)x\(height)"])
@@ -743,6 +747,7 @@ func runRecord(_ args: Arguments) {
     let showCursor = args.bool("cursor", true)
     let withAudio = args.bool("audio", true)
     let quality = args.values["quality"] ?? "medium"
+    let codec = args.values["codec"] ?? "h264"
     let duration = args.int("duration", 0)
     let displayID = args.values["display"].flatMap { CGDirectDisplayID($0) }
     let windowID = args.values["window"].flatMap { CGWindowID($0) }
@@ -789,7 +794,10 @@ func runRecord(_ args: Arguments) {
             }
 
             let (width, height) = evenSize(width: nativeWidth, height: nativeHeight, maxHeight: maxHeight > 0 ? maxHeight : nil)
-            let bitrate = Int(Double(width * height) * Double(fps) * bitratePerPixel)
+            // HEVC 在同等画质下码率约为 H.264 的 60%，这里直接按比例下调，
+            // 让「H.265」选项真实体现为更小的文件。
+            let codecRatio = codec == "hevc" ? 0.62 : 1.0
+            let bitrate = Int(Double(width * height) * Double(fps) * bitratePerPixel * codecRatio)
             let url = URL(fileURLWithPath: outPath)
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let fileType: AVFileType = outPath.lowercased().hasSuffix(".mov") ? .mov : .mp4
@@ -801,7 +809,8 @@ func runRecord(_ args: Arguments) {
                 height: height,
                 fps: fps,
                 bitrate: bitrate,
-                withAudio: withAudio
+                withAudio: withAudio,
+                codec: codec
             )
 
             let config = SCStreamConfiguration()
@@ -876,11 +885,190 @@ func runRecord(_ args: Arguments) {
     dispatchMain()
 }
 
+// MARK: - Transcode (HEVC 重编码)
+
+func runTranscode(_ args: Arguments) {
+    guard let inPath = args.values["in"] else { fail("Missing --in") }
+    guard let outPath = args.values["out"] else { fail("Missing --out") }
+    let quality = args.values["quality"] ?? "medium"
+
+    let asset = AVURLAsset(url: URL(fileURLWithPath: inPath))
+    guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+        fail("这个文件里没有视频轨道")
+    }
+
+    let width = Int(videoTrack.naturalSize.width.rounded()) & ~1
+    let height = Int(videoTrack.naturalSize.height.rounded()) & ~1
+    guard width > 0, height > 0 else { fail("无法读取视频尺寸") }
+
+    let fps = videoTrack.nominalFrameRate > 0
+        ? min(60, max(15, Int(videoTrack.nominalFrameRate.rounded())))
+        : 30
+
+    let bitratePerPixel: Double
+    switch quality {
+    case "low": bitratePerPixel = 0.03
+    case "high": bitratePerPixel = 0.075
+    default: bitratePerPixel = 0.05
+    }
+    let bitrate = Int(Double(width * height) * Double(fps) * bitratePerPixel)
+
+    do {
+        try? FileManager.default.removeItem(atPath: outPath)
+        let url = URL(fileURLWithPath: outPath)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let reader = try AVAssetReader(asset: asset)
+        let videoOutput = AVAssetReaderTrackOutput(
+            track: videoTrack,
+            outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        )
+        videoOutput.alwaysCopiesSampleData = false
+        guard reader.canAdd(videoOutput) else { fail("无法读取视频帧") }
+        reader.add(videoOutput)
+
+        // 音频直接原样搬运，避免二次转码损失。
+        var audioOutput: AVAssetReaderTrackOutput?
+        var audioInput: AVAssetWriterInput?
+        var audioHint: CMFormatDescription?
+        if let audioTrack = asset.tracks(withMediaType: .audio).first {
+            let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: nil)
+            if reader.canAdd(output) {
+                reader.add(output)
+                audioOutput = output
+                audioHint = audioTrack.formatDescriptions.first as! CMFormatDescription?
+            }
+        }
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.shouldOptimizeForNetworkUse = true
+
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitrate,
+                AVVideoExpectedSourceFrameRateKey: fps,
+                AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                AVVideoAllowFrameReorderingKey: true,
+            ],
+        ]
+        guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
+            fail("当前设备不支持 HEVC 编码")
+        }
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        videoInput.expectsMediaDataInRealTime = false
+        videoInput.transform = videoTrack.preferredTransform
+        guard writer.canAdd(videoInput) else { fail("无法创建视频编码器") }
+        writer.add(videoInput)
+
+        if let hint = audioHint {
+            // 透传压缩音频时必须给出源格式描述，否则 mp4 容器不接受该输入。
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)
+            input.expectsMediaDataInRealTime = false
+            if writer.canAdd(input) {
+                writer.add(input)
+                audioInput = input
+            }
+        } else if audioOutput != nil {
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48000,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 96000,
+            ]
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
+            input.expectsMediaDataInRealTime = false
+            if writer.canAdd(input) {
+                writer.add(input)
+                audioInput = input
+            }
+        }
+
+        guard reader.startReading() else {
+            fail("无法开始读取：\(reader.error?.localizedDescription ?? "unknown error")")
+        }
+        guard writer.startWriting() else {
+            fail("无法开始编码：\(writer.error?.localizedDescription ?? "unknown error")")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let totalSeconds = asset.duration.isValid ? CMTimeGetSeconds(asset.duration) : 0
+        var lastPercent = -1
+        var videoDone = false
+        var audioDone = (audioOutput == nil || audioInput == nil)
+
+        // 非阻塞轮询：两个输入任一未就绪时不要死等，否则 writer 会因等待
+        // 另一条轨道而永远不返回，形成死锁。
+        while !(videoDone && audioDone) {
+            var progressed = false
+            if !videoDone, videoInput.isReadyForMoreMediaData {
+                if let sample = videoOutput.copyNextSampleBuffer() {
+                    if !videoInput.append(sample) {
+                        fail("编码中断：\(writer.error?.localizedDescription ?? "unknown error")")
+                    }
+                    if totalSeconds > 0 {
+                        let seconds = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+                        let percent = min(99, Int(max(0, seconds / totalSeconds) * 100))
+                        if percent != lastPercent {
+                            lastPercent = percent
+                            emit(["event": "progress", "percent": percent])
+                        }
+                    }
+                } else {
+                    videoDone = true
+                    videoInput.markAsFinished()
+                }
+                progressed = true
+            }
+            if !audioDone, let output = audioOutput, let input = audioInput,
+               input.isReadyForMoreMediaData {
+                if let sample = output.copyNextSampleBuffer() {
+                    if !input.append(sample) {
+                        fail("音频编码中断：\(writer.error?.localizedDescription ?? "unknown error")")
+                    }
+                } else {
+                    audioDone = true
+                    input.markAsFinished()
+                }
+                progressed = true
+            }
+            if !progressed {
+                Thread.sleep(forTimeInterval: 0.003)
+            }
+        }
+
+        if reader.status == .failed {
+            fail("读取失败：\(reader.error?.localizedDescription ?? "unknown error")")
+        }
+
+        let finishGroup = DispatchGroup()
+        finishGroup.enter()
+        writer.finishWriting { finishGroup.leave() }
+        finishGroup.wait()
+
+        guard writer.status == .completed else {
+            fail("编码失败：\(writer.error?.localizedDescription ?? "unknown error")")
+        }
+
+        let attributes = try? FileManager.default.attributesOfItem(atPath: outPath)
+        let bytes = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+        emit(["event": "done", "path": outPath, "bytes": bytes])
+        exit(0)
+    } catch {
+        fail("转码失败：\(error.localizedDescription)")
+    }
+}
+
 // MARK: - Entry
 
 // ScreenCaptureKit talks to the WindowServer; make sure AppKit (and therefore
 // CoreGraphics) is initialised before the first capture call.
 _ = NSApplication.shared
+// 这个 helper 与主 App 共享 Bundle，若保留默认激活策略，系统会把它当成
+// 第二个前台应用并在 Dock 里多出一个（且永远处于启动中）的图标。
+NSApp.setActivationPolicy(.prohibited)
 
 let arguments = Arguments(Array(CommandLine.arguments.dropFirst()))
 switch arguments.command {
@@ -900,6 +1088,8 @@ case "snapshot":
     runSnapshot(arguments)
 case "record":
     runRecord(arguments)
+case "transcode":
+    runTranscode(arguments)
 default:
-    fail("Usage: sc_recorder <list|snapshot|record> [options]")
+    fail("Usage: sc_recorder <list|snapshot|record|transcode> [options]")
 }

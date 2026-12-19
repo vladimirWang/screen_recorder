@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Pause, Play, Square } from "lucide-react";
+import { Lock, LockOpen, Pause, Play, Square } from "lucide-react";
 import { api, errorMessage } from "./lib/api";
-import type { RecordingStatus } from "./lib/types";
+import type { InputLockConfig, InputLockStatus, RecordingStatus } from "./lib/types";
 import { formatDuration } from "./lib/format";
 
 export function Overlay() {
   const [status, setStatus] = useState<RecordingStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockStatus, setLockStatus] = useState<InputLockStatus | null>(null);
+  const [lockConfig, setLockConfig] = useState<InputLockConfig | null>(null);
+  const [lockBusy, setLockBusy] = useState(false);
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    let unlistenLock: (() => void) | undefined;
 
     listen<RecordingStatus>("recorder://status", (event) => {
       setStatus(event.payload);
@@ -22,6 +26,14 @@ export function Overlay() {
       else unlisten = fn;
     });
 
+    listen<InputLockStatus>("input-lock://status", (event) => {
+      setLockStatus(event.payload);
+      setLockBusy(false);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenLock = fn;
+    });
+
     api
       .getRecordingState()
       .then((snapshot) => {
@@ -29,9 +41,24 @@ export function Overlay() {
       })
       .catch(() => undefined);
 
+    api
+      .getInputLockConfig()
+      .then((config) => {
+        if (!disposed) setLockConfig(config);
+      })
+      .catch(() => undefined);
+
+    api
+      .getInputLockStatus()
+      .then((next) => {
+        if (!disposed) setLockStatus(next);
+      })
+      .catch(() => undefined);
+
     return () => {
       disposed = true;
       unlisten?.();
+      unlistenLock?.();
     };
   }, []);
 
@@ -61,6 +88,29 @@ export function Overlay() {
     } catch (err) {
       setError(errorMessage(err));
       setBusy(false);
+    }
+  };
+
+  const lockActive = lockStatus?.active === true;
+
+  const toggleLock = async () => {
+    if (lockBusy) return;
+    setLockBusy(true);
+    setError(null);
+    try {
+      if (lockActive) {
+        setLockStatus(await api.disableInputLock());
+      } else if (lockConfig?.targetBundleId) {
+        setLockStatus(
+          await api.enableInputLock(lockConfig.targetBundleId, lockConfig.maxSeconds),
+        );
+      } else {
+        setError("请先在「输入锁定」中绑定目标应用");
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLockBusy(false);
     }
   };
 
@@ -94,6 +144,21 @@ export function Overlay() {
             title={paused ? "继续录制" : "暂停录制"}
           >
             {paused ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
+          </button>
+          <button
+            type="button"
+            className={`overlay-button lock${lockActive ? " is-active" : ""}`}
+            onClick={() => void toggleLock()}
+            disabled={lockBusy}
+            title={
+              lockActive
+                ? "解除输入锁定"
+                : lockConfig?.targetBundleId
+                  ? `锁定输入（${lockConfig.targetName ?? lockConfig.targetBundleId}）`
+                  : "请先在输入锁定中绑定目标应用"
+            }
+          >
+            {lockActive ? <Lock size={14} /> : <LockOpen size={14} />}
           </button>
           <button
             type="button"

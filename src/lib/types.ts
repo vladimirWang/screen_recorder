@@ -24,9 +24,11 @@ export interface SourcesPayload {
 }
 
 export type Quality = "low" | "medium" | "high";
+export type VideoCodec = "h264" | "hevc";
 
 export interface Settings {
   quality: Quality;
+  codec: VideoCodec;
   fps: number;
   maxHeight: number;
   audio: boolean;
@@ -84,8 +86,18 @@ export interface StartRequest {
   fps: number;
   maxHeight: number;
   quality: Quality;
+  codec: VideoCodec;
   audio: boolean;
   cursor: boolean;
+}
+
+export interface TranscodeStatus {
+  state: "running" | "done" | "error";
+  percent: number;
+  inputPath: string;
+  outputPath: string;
+  bytes: number;
+  error: string | null;
 }
 
 export type MediaKind = "image" | "video";

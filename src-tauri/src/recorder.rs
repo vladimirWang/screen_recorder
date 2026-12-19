@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWi
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
-pub const OVERLAY_SIZE: (f64, f64) = (328.0, 68.0);
+pub const OVERLAY_SIZE: (f64, f64) = (372.0, 68.0);
 pub const STOP_SHORTCUT: &str = "CmdOrCtrl+Shift+R";
 pub const PAUSE_SHORTCUT: &str = "CmdOrCtrl+Shift+P";
 
@@ -87,6 +87,8 @@ pub struct StartRequest {
     pub fps: u32,
     pub max_height: u32,
     pub quality: String,
+    #[serde(default)]
+    pub codec: Option<String>,
     pub audio: bool,
     pub cursor: bool,
 }
@@ -175,9 +177,9 @@ fn ensure_overlay(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
 }
 
 fn show_recording_ui(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.hide();
-    }
+    // 录制期间主窗口保持可见：隐藏后 App 会进入「没有任何窗口」的状态，
+    // 从 Dock / 访达唤醒时无法回到界面（也就无法去开输入锁定）。
+    // 录制本身不会拍到本程序窗口（start_recording 里已按 bundle 排除）。
     if let Ok(overlay) = ensure_overlay(app) {
         let _ = overlay.show();
     }
@@ -488,6 +490,10 @@ pub async fn start_recording(app: AppHandle, request: StartRequest) -> Result<St
         "high" | "low" => request.quality.clone(),
         _ => "medium".into(),
     };
+    let codec = match request.codec.as_deref() {
+        Some("hevc") => "hevc",
+        _ => "h264",
+    };
     let mut args: Vec<String> = vec![
         "record".into(),
         "--out".into(),
@@ -496,6 +502,8 @@ pub async fn start_recording(app: AppHandle, request: StartRequest) -> Result<St
         request.fps.clamp(10, 60).to_string(),
         "--quality".into(),
         quality,
+        "--codec".into(),
+        codec.into(),
         "--audio".into(),
         if request.audio { "1" } else { "0" }.into(),
         "--cursor".into(),

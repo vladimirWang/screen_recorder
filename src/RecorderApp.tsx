@@ -35,6 +35,7 @@ const STORAGE_KEY = "lumen.settings.v1";
 
 const DEFAULT_SETTINGS: Settings = {
   quality: "medium",
+  codec: "h264",
   fps: 30,
   maxHeight: 0,
   audio: true,
@@ -188,7 +189,13 @@ export function RecorderApp({ onExit, initialMode }: RecorderAppProps) {
     api
       .getRecordingState()
       .then((snapshot) => {
-        if (!disposed) setStatus(snapshot.status);
+        if (disposed) return;
+        setStatus(snapshot.status);
+        // 录制期间可能离开本页（例如去开输入锁定），回来时补齐已结束的结果。
+        if (snapshot.status.state === "finished" && snapshot.last) {
+          setResult(snapshot.last);
+          setView("result");
+        }
       })
       .catch(() => undefined);
 
@@ -217,6 +224,7 @@ export function RecorderApp({ onExit, initialMode }: RecorderAppProps) {
         fps: settings.fps,
         maxHeight: settings.maxHeight,
         quality: settings.quality,
+        codec: settings.codec,
         audio: settings.audio,
         cursor: settings.cursor,
       });
@@ -348,8 +356,11 @@ export function RecorderApp({ onExit, initialMode }: RecorderAppProps) {
             type="button"
             className="titlebar-back"
             onClick={onExit}
-            disabled={isRecordingActive}
-            title={isRecordingActive ? "录制进行中，请先停止录制" : "返回工具选择"}
+            title={
+              isRecordingActive
+                ? "返回工具选择（录制会在后台继续，可在此开启输入锁定）"
+                : "返回工具选择"
+            }
           >
             <ArrowLeft size={16} />
           </button>

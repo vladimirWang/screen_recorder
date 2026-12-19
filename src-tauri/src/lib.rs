@@ -2,9 +2,11 @@ mod accessibility;
 mod input_lock;
 mod media_scan;
 mod recorder;
+mod video_edit;
 
 use input_lock::InputLockState;
 use recorder::RecorderState;
+use video_edit::TranscodeState;
 
 fn shortcut_handler(
     app: &tauri::AppHandle,
@@ -33,6 +35,7 @@ pub fn run() {
                 .build(),
         )
         .manage(RecorderState::default())
+        .manage(TranscodeState::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
@@ -63,6 +66,8 @@ pub fn run() {
             recorder::open_recording,
             recorder::delete_recording,
             media_scan::scan_duplicate_media,
+            video_edit::start_transcode,
+            video_edit::cancel_transcode,
             input_lock::list_running_apps,
             input_lock::get_input_lock_config,
             input_lock::set_input_lock_config,
@@ -76,13 +81,23 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        // 录制时主窗口会被隐藏，只剩悬浮条；此时从 Dock / 访达再次唤起 App
+        // 若没有响应，系统会一直显示弹跳图标且进不去界面。
+        tauri::RunEvent::Reopen { .. } => {
+            use tauri::Manager;
+            if let Some(main) = app_handle.get_webview_window("main") {
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }
+        tauri::RunEvent::Exit => {
             // Tear down the input-lock sidecar so the event tap is destroyed
             // and input is restored, even if the disable path didn't run.
             let state = app_handle.state::<InputLockState>();
             input_lock::shutdown(&state);
         }
+        _ => {}
     });
 }
 
@@ -122,6 +137,7 @@ fn maybe_run_smoke_test(app: tauri::AppHandle) {
             fps: 30,
             max_height: 1080,
             quality: "medium".into(),
+            codec: None,
             audio: true,
             cursor: true,
         };

@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  FileVideo,
   Folder,
   Gauge,
   Keyboard,
@@ -90,6 +91,34 @@ export function SettingsPanel({
               >
                 <span className="quality-name">{option.label}</span>
                 <span className="quality-hint">{option.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-row-main">
+            <span className="row-icon">
+              <FileVideo size={16} />
+            </span>
+            <div>
+              <div className="row-title">编码格式</div>
+              <div className="row-hint">H.265 体积更小，少数老设备不支持</div>
+            </div>
+          </div>
+          <div className="segmented tiny">
+            {[
+              { value: "h264" as const, label: "H.264" },
+              { value: "hevc" as const, label: "H.265" },
+            ].map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={settings.codec === option.value ? "is-active" : ""}
+                onClick={() => update({ codec: option.value })}
+                disabled={disabled}
+              >
+                {option.label}
               </button>
             ))}
           </div>

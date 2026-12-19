@@ -1,7 +1,10 @@
-import { ArrowRight, Images, Lock, Video } from "lucide-react";
+import { ArrowRight, Clapperboard, Images, Lock, Video } from "lucide-react";
 
 interface HomeProps {
-  onOpen: (tool: "recorder" | "media", mode?: "record" | "files" | "lock") => void;
+  onOpen: (
+    tool: "recorder" | "media" | "editor",
+    mode?: "record" | "files" | "lock",
+  ) => void;
 }
 
 export function Home({ onOpen }: HomeProps) {
@@ -50,13 +53,29 @@ export function Home({ onOpen }: HomeProps) {
               <Images size={24} />
             </span>
             <span className="tool-body">
-              <span className="tool-title">图片视频处理</span>
+              <span className="tool-title">重复图片视频筛选</span>
               <span className="tool-desc">
                 递归扫描整个文件夹，找出内容完全相同的图片与视频。
               </span>
             </span>
             <span className="tool-cta">
               查找重复
+              <ArrowRight size={14} />
+            </span>
+          </button>
+
+          <button type="button" className="tool-card" onClick={() => onOpen("editor")}>
+            <span className="tool-icon tool-icon-edit">
+              <Clapperboard size={24} />
+            </span>
+            <span className="tool-body">
+              <span className="tool-title">视频编辑</span>
+              <span className="tool-desc">
+                选择本机视频，用 H.265 重新编码成 mp4，明显减小体积。
+              </span>
+            </span>
+            <span className="tool-cta">
+              开始压缩
               <ArrowRight size={14} />
             </span>
           </button>

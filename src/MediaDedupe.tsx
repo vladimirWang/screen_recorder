@@ -203,7 +203,7 @@ export function MediaDedupe({ onExit }: MediaDedupeProps) {
               <Images size={18} />
             </div>
             <div className="brand-text" data-tauri-drag-region>
-              <h1>图片视频处理</h1>
+              <h1>重复图片视频筛选</h1>
               <p>递归查找内容完全相同的图片与视频</p>
             </div>
           </div>
